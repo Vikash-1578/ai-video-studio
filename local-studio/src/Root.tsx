@@ -1,10 +1,12 @@
 import React from 'react';
-import { Composition, staticFile } from 'remotion';
+import { Composition, Still, staticFile } from 'remotion';
 import { ShortsVideo, WordItem } from './ShortsVideo';
 import { DocumentaryVideo } from './DocumentaryVideo';
+import { Thumbnail, ThumbnailProps } from './Thumbnail';
 
 const FPS = 30;
 const DEFAULT_DURATION_IN_FRAMES = 300;
+const DEFAULT_HOOK_TEXT = 'UNSOLVED MYSTERY';
 
 const calculateSubtitleMetadata = async () => {
   let hasBgMusic = false;
@@ -26,6 +28,31 @@ const calculateSubtitleMetadata = async () => {
   } catch {
     return { durationInFrames: DEFAULT_DURATION_IN_FRAMES, props: { words: [], hasBgMusic } };
   }
+};
+
+const calculateThumbnailMetadata = async (): Promise<{ props: ThumbnailProps }> => {
+  let hasBg = false;
+  try {
+    const bgRes = await fetch(staticFile('thumbnail_bg.png'), { method: 'HEAD' });
+    hasBg = bgRes.ok;
+  } catch {
+    hasBg = false;
+  }
+
+  let hookText = DEFAULT_HOOK_TEXT;
+  try {
+    const res = await fetch(staticFile('thumbnail.json'));
+    if (res.ok) {
+      const data = await res.json();
+      if (typeof data?.hookText === 'string' && data.hookText.trim()) {
+        hookText = data.hookText.trim();
+      }
+    }
+  } catch {
+    hookText = DEFAULT_HOOK_TEXT;
+  }
+
+  return { props: { hookText, hasBg } };
 };
 
 export const RemotionRoot: React.FC = () => {
@@ -50,6 +77,14 @@ export const RemotionRoot: React.FC = () => {
         height={1080}
         defaultProps={{ words: [] as WordItem[], hasBgMusic: false }}
         calculateMetadata={calculateSubtitleMetadata}
+      />
+      <Still
+        id="Thumbnail"
+        component={Thumbnail}
+        width={1280}
+        height={720}
+        defaultProps={{ hookText: DEFAULT_HOOK_TEXT, hasBg: false }}
+        calculateMetadata={calculateThumbnailMetadata}
       />
     </>
   );
