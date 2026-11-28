@@ -1,0 +1,8 @@
+﻿node_modules/
+output/
+assets/
+*.mp4
+*.wav
+*.mkv
+.env
+__pycache__/
