@@ -6,3 +6,6 @@ assets/
 *.mkv
 .env
 __pycache__/
+local-studio/public/*.png
+local-studio/public/*.mp3
+local-studio/public/*.json
