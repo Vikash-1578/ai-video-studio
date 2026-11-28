@@ -1,4 +1,4 @@
-﻿import React from 'react';
+import React from 'react';
 import {
   AbsoluteFill,
   Audio,
@@ -39,7 +39,10 @@ const SceneClip: React.FC<{ src: string; duration: number }> = ({ src, duration 
   );
 };
 
-export const ShortsVideo: React.FC<{ words: WordItem[] }> = ({ words }) => {
+export const ShortsVideo: React.FC<{ words: WordItem[]; hasBgMusic?: boolean }> = ({
+  words,
+  hasBgMusic = false,
+}) => {
   const frame = useCurrentFrame();
   const { fps, durationInFrames } = useVideoConfig();
   const currentTime = frame / fps;
@@ -74,6 +77,7 @@ export const ShortsVideo: React.FC<{ words: WordItem[] }> = ({ words }) => {
       }}
     >
       <Audio src={staticFile('voiceover.mp3')} />
+      {hasBgMusic && <Audio src={staticFile('bg_music.mp3')} volume={0.14} loop />}
 
       {/* AI Generated Background Scenes with Ken Burns Zoom */}
       {SCENES.map((src, index) => (
@@ -122,7 +126,7 @@ export const ShortsVideo: React.FC<{ words: WordItem[] }> = ({ words }) => {
           flexWrap: 'wrap',
           justifyContent: 'center',
           alignItems: 'center',
-          gap: '26px',
+          gap: '34px',
           padding: '0 65px',
           textAlign: 'center',
           zIndex: 10,

@@ -7,16 +7,24 @@ const FPS = 30;
 const DEFAULT_DURATION_IN_FRAMES = 300;
 
 const calculateSubtitleMetadata = async () => {
+  let hasBgMusic = false;
+  try {
+    const bgRes = await fetch(staticFile('bg_music.mp3'), { method: 'HEAD' });
+    hasBgMusic = bgRes.ok;
+  } catch {
+    hasBgMusic = false;
+  }
+
   try {
     const res = await fetch(staticFile('subtitles.json'));
     const words: WordItem[] = await res.json();
     const lastEnd = words.length > 0 ? words[words.length - 1].end : 8;
     return {
       durationInFrames: Math.max(90, Math.ceil((lastEnd + 0.8) * FPS)),
-      props: { words },
+      props: { words, hasBgMusic },
     };
   } catch {
-    return { durationInFrames: DEFAULT_DURATION_IN_FRAMES, props: { words: [] } };
+    return { durationInFrames: DEFAULT_DURATION_IN_FRAMES, props: { words: [], hasBgMusic } };
   }
 };
 
@@ -30,7 +38,7 @@ export const RemotionRoot: React.FC = () => {
         fps={FPS}
         width={1080}
         height={1920}
-        defaultProps={{ words: [] as WordItem[] }}
+        defaultProps={{ words: [] as WordItem[], hasBgMusic: false }}
         calculateMetadata={calculateSubtitleMetadata}
       />
       <Composition
@@ -40,7 +48,7 @@ export const RemotionRoot: React.FC = () => {
         fps={FPS}
         width={1920}
         height={1080}
-        defaultProps={{ words: [] as WordItem[] }}
+        defaultProps={{ words: [] as WordItem[], hasBgMusic: false }}
         calculateMetadata={calculateSubtitleMetadata}
       />
     </>

@@ -69,7 +69,10 @@ const DocumentaryScene: React.FC<{
   );
 };
 
-export const DocumentaryVideo: React.FC<{ words: WordItem[] }> = ({ words }) => {
+export const DocumentaryVideo: React.FC<{
+  words: WordItem[];
+  hasBgMusic?: boolean;
+}> = ({ words, hasBgMusic = false }) => {
   const frame = useCurrentFrame();
   const { fps, durationInFrames } = useVideoConfig();
   const currentTime = frame / fps;
@@ -103,6 +106,7 @@ export const DocumentaryVideo: React.FC<{ words: WordItem[] }> = ({ words }) => 
       }}
     >
       <Audio src={staticFile('voiceover.mp3')} />
+      {hasBgMusic && <Audio src={staticFile('bg_music.mp3')} volume={0.14} loop />}
 
       {/* Widescreen Ken Burns Zoom + Pan Scenes */}
       {SCENES.map((src, index) => {
