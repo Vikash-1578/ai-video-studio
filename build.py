@@ -20,6 +20,8 @@ COMPOSITION_BY_MODE: dict[str, str] = {
     "doc": "DocumentaryVideo",
 }
 
+DEFAULT_KAGGLE_URL = "https://reshoot-dairy-pointed.ngrok-free.dev"
+
 DEFAULT_SCRIPT = (
     "ब्रह्मांड के सबसे बड़े रहस्यों में से एक ब्लैक होल है, "
     "जहां समय और प्रकाश भी अपनी गति खो देते हैं। "
@@ -46,8 +48,13 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument(
         "--kaggle-url",
-        default=None,
-        help="Optional Kaggle worker base URL (e.g. https://xxxx.ngrok-free.app) to generate bundle.zip.",
+        default=DEFAULT_KAGGLE_URL,
+        help=f"Kaggle worker base URL to generate bundle.zip. Default: {DEFAULT_KAGGLE_URL}",
+    )
+    parser.add_argument(
+        "--local",
+        action="store_true",
+        help="Skip Kaggle API and render directly from existing files in assets/.",
     )
     parser.add_argument(
         "--script",
@@ -203,7 +210,7 @@ def main() -> None:
         print(f"Error: Remotion studio directory not found: {studio_dir}", file=sys.stderr)
         sys.exit(1)
 
-    if args.kaggle_url:
+    if not args.local:
         prompts = args.prompts if args.prompts is not None else DEFAULT_PROMPTS
         fetch_kaggle_bundle(args.kaggle_url, args.script, prompts, assets_dir)
 
