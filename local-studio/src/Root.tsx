@@ -3,6 +3,7 @@ import { Composition, Still, staticFile } from 'remotion';
 import { ShortsVideo, WordItem } from './ShortsVideo';
 import { DocumentaryVideo } from './DocumentaryVideo';
 import { Thumbnail, ThumbnailProps } from './Thumbnail';
+import type { CalloutItem } from './ProVisuals';
 
 const FPS = 30;
 const DEFAULT_DURATION_IN_FRAMES = 300;
@@ -17,16 +18,48 @@ const calculateSubtitleMetadata = async () => {
     hasBgMusic = false;
   }
 
+  let hasSfx = false;
+  try {
+    const [whooshRes, popRes] = await Promise.all([
+      fetch(staticFile('sfx/whoosh.mp3'), { method: 'HEAD' }),
+      fetch(staticFile('sfx/pop.mp3'), { method: 'HEAD' }),
+    ]);
+    hasSfx = whooshRes.ok && popRes.ok;
+  } catch {
+    hasSfx = false;
+  }
+
+  let hookTitle = '';
+  let callouts: CalloutItem[] = [];
+  try {
+    const metaRes = await fetch(staticFile('story_meta.json'));
+    if (metaRes.ok) {
+      const meta = await metaRes.json();
+      if (typeof meta?.hookTitle === 'string') {
+        hookTitle = meta.hookTitle;
+      }
+      if (Array.isArray(meta?.callouts)) {
+        callouts = meta.callouts;
+      }
+    }
+  } catch {
+    hookTitle = '';
+    callouts = [];
+  }
+
   try {
     const res = await fetch(staticFile('subtitles.json'));
     const words: WordItem[] = await res.json();
     const lastEnd = words.length > 0 ? words[words.length - 1].end : 8;
     return {
       durationInFrames: Math.max(90, Math.ceil((lastEnd + 0.8) * FPS)),
-      props: { words, hasBgMusic },
+      props: { words, hasBgMusic, hasSfx, hookTitle, callouts },
     };
   } catch {
-    return { durationInFrames: DEFAULT_DURATION_IN_FRAMES, props: { words: [], hasBgMusic } };
+    return {
+      durationInFrames: DEFAULT_DURATION_IN_FRAMES,
+      props: { words: [], hasBgMusic, hasSfx, hookTitle, callouts },
+    };
   }
 };
 
@@ -65,7 +98,13 @@ export const RemotionRoot: React.FC = () => {
         fps={FPS}
         width={1080}
         height={1920}
-        defaultProps={{ words: [] as WordItem[], hasBgMusic: false }}
+        defaultProps={{
+          words: [] as WordItem[],
+          hasBgMusic: false,
+          hasSfx: false,
+          hookTitle: '',
+          callouts: [] as CalloutItem[],
+        }}
         calculateMetadata={calculateSubtitleMetadata}
       />
       <Composition
@@ -75,7 +114,13 @@ export const RemotionRoot: React.FC = () => {
         fps={FPS}
         width={1920}
         height={1080}
-        defaultProps={{ words: [] as WordItem[], hasBgMusic: false }}
+        defaultProps={{
+          words: [] as WordItem[],
+          hasBgMusic: false,
+          hasSfx: false,
+          hookTitle: '',
+          callouts: [] as CalloutItem[],
+        }}
         calculateMetadata={calculateSubtitleMetadata}
       />
       <Still

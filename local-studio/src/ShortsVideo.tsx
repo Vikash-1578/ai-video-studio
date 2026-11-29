@@ -2,14 +2,19 @@ import React from 'react';
 import {
   AbsoluteFill,
   Audio,
-  Img,
-  Sequence,
   interpolate,
   spring,
   staticFile,
   useCurrentFrame,
   useVideoConfig,
 } from 'remotion';
+import {
+  CalloutItem,
+  CinematicFilmOverlay,
+  DynamicBeatBackdrop,
+  KineticHookOverlay,
+  VoxCalloutOverlay,
+} from './ProVisuals';
 
 export interface WordItem {
   word: string;
@@ -17,37 +22,16 @@ export interface WordItem {
   end: number;
 }
 
-const SCENES = ['scene_1.png', 'scene_2.png', 'scene_3.png'];
-
-const SceneClip: React.FC<{ src: string; duration: number }> = ({ src, duration }) => {
-  const frame = useCurrentFrame();
-  const scale = interpolate(frame, [0, duration], [1, 1.12], { extrapolateRight: 'clamp' });
-  const opacity = interpolate(frame, [0, 12], [0, 1], { extrapolateRight: 'clamp' });
-
-  return (
-    <AbsoluteFill style={{ opacity }}>
-      <Img
-        src={staticFile(src)}
-        style={{
-          width: '100%',
-          height: '100%',
-          objectFit: 'cover',
-          transform: `scale(${scale})`,
-        }}
-      />
-    </AbsoluteFill>
-  );
-};
-
-export const ShortsVideo: React.FC<{ words: WordItem[]; hasBgMusic?: boolean }> = ({
-  words,
-  hasBgMusic = false,
-}) => {
+export const ShortsVideo: React.FC<{
+  words: WordItem[];
+  hasBgMusic?: boolean;
+  hasSfx?: boolean;
+  hookTitle?: string;
+  callouts?: CalloutItem[];
+}> = ({ words, hasBgMusic = false, hasSfx = false, hookTitle = '', callouts = [] }) => {
   const frame = useCurrentFrame();
   const { fps, durationInFrames } = useVideoConfig();
   const currentTime = frame / fps;
-
-  const sceneDuration = Math.ceil(durationInFrames / SCENES.length);
 
   const chunkSize = 3;
   const chunks: WordItem[][] = [];
@@ -79,24 +63,20 @@ export const ShortsVideo: React.FC<{ words: WordItem[]; hasBgMusic?: boolean }> 
       <Audio src={staticFile('voiceover.mp3')} />
       {hasBgMusic && <Audio src={staticFile('bg_music.mp3')} volume={0.14} loop />}
 
-      {/* AI Generated Background Scenes with Ken Burns Zoom */}
-      {SCENES.map((src, index) => (
-        <Sequence
-          key={src}
-          from={Math.max(0, index * sceneDuration - (index > 0 ? 12 : 0))}
-          durationInFrames={sceneDuration + (index > 0 ? 12 : 0)}
-        >
-          <SceneClip src={src} duration={sceneDuration + 12} />
-        </Sequence>
-      ))}
+      {/* 2.5s Dynamic Beat Cuts with TransitionSeries + Zoom Blur */}
+      <DynamicBeatBackdrop hasSfx={hasSfx} />
 
-      {/* Dark Cinematic Overlay for Caption Readability */}
+      {/* Dark Cinematic Gradient + Vignette + Animated Film Grain */}
       <AbsoluteFill
         style={{
           background:
-            'linear-gradient(180deg, rgba(0,0,0,0.45) 0%, rgba(0,0,0,0.25) 45%, rgba(0,0,0,0.75) 100%)',
+            'linear-gradient(180deg, rgba(0,0,0,0.45) 0%, rgba(0,0,0,0.22) 45%, rgba(0,0,0,0.78) 100%)',
+          pointerEvents: 'none',
         }}
       />
+      <CinematicFilmOverlay idPrefix="shorts" />
+      <KineticHookOverlay hookTitle={hookTitle} isVertical hasSfx={hasSfx} />
+      <VoxCalloutOverlay callouts={callouts} isVertical hasSfx={hasSfx} />
 
       {/* Top Badge */}
       <div
@@ -117,7 +97,7 @@ export const ShortsVideo: React.FC<{ words: WordItem[]; hasBgMusic?: boolean }> 
         AI VIDEO STUDIO
       </div>
 
-      {/* Animated Word-by-Word Captions */}
+      {/* Moving Pill Word-by-Word Captions */}
       <div
         style={{
           position: 'absolute',
@@ -126,8 +106,8 @@ export const ShortsVideo: React.FC<{ words: WordItem[]; hasBgMusic?: boolean }> 
           flexWrap: 'wrap',
           justifyContent: 'center',
           alignItems: 'center',
-          gap: '34px',
-          padding: '0 65px',
+          gap: '24px',
+          padding: '0 60px',
           textAlign: 'center',
           zIndex: 10,
         }}
@@ -137,21 +117,25 @@ export const ShortsVideo: React.FC<{ words: WordItem[]; hasBgMusic?: boolean }> 
           const pop = spring({
             frame: isActive ? Math.max(0, frame - Math.floor(item.start * fps)) : 0,
             fps,
-            config: { damping: 12, stiffness: 200 },
+            config: { damping: 14, stiffness: 220 },
           });
-          const scale = isActive ? interpolate(pop, [0, 1], [1, 1.15]) : 1;
+          const scale = isActive ? interpolate(pop, [0, 1], [1, 1.08]) : 1;
 
           return (
             <span
               key={`${item.word}-${idx}`}
               style={{
                 display: 'inline-block',
-                fontSize: 76,
+                fontSize: 72,
                 fontWeight: 900,
-                color: isActive ? '#facc15' : '#ffffff',
-                textShadow: isActive
-                  ? '0 0 28px rgba(250,204,21,0.65), 0 6px 20px rgba(0,0,0,0.95)'
-                  : '0 6px 20px rgba(0,0,0,0.95)',
+                borderRadius: 14,
+                padding: isActive ? '4px 16px' : '4px 6px',
+                backgroundColor: isActive ? '#facc15' : 'transparent',
+                color: isActive ? '#090d16' : '#ffffff',
+                boxShadow: isActive
+                  ? '0 0 26px rgba(250,204,21,0.55), 0 6px 18px rgba(0,0,0,0.65)'
+                  : 'none',
+                textShadow: isActive ? 'none' : '0 6px 20px rgba(0,0,0,0.95)',
                 transform: `scale(${scale})`,
               }}
             >

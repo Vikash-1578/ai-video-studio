@@ -55,6 +55,12 @@ def parse_args() -> argparse.Namespace:
         help="Render mode: 'shorts' (ShortsVideo) or 'doc' (DocumentaryVideo). Default: shorts.",
     )
     parser.add_argument(
+        "--language",
+        choices=("hindi", "english", "hinglish"),
+        default="hinglish",
+        help="Video narration language ('hindi', 'english', 'hinglish'). Default: hinglish.",
+    )
+    parser.add_argument(
         "--kaggle-url",
         default=DEFAULT_KAGGLE_URL,
         help=f"Kaggle worker base URL to generate bundle.zip. Default: {DEFAULT_KAGGLE_URL}",
@@ -80,6 +86,27 @@ def parse_args() -> argparse.Namespace:
         default=None,
         help="Scene image prompts sent to Kaggle worker (defaults to 3 cinematic prompts).",
     )
+    parser.add_argument(
+        "--voice-engine",
+        choices=("xtts", "edge"),
+        default="xtts",
+        help="TTS engine for Kaggle worker ('xtts' or 'edge'). Default: xtts.",
+    )
+    parser.add_argument(
+        "--voice-name",
+        default="male_deep",
+        help="Voice preset name for Kaggle worker. Default: male_deep.",
+    )
+    parser.add_argument(
+        "--list-voices",
+        action="store_true",
+        help="Fetch and print available voices from Kaggle GET /voices and exit.",
+    )
+    parser.add_argument(
+        "--check-voice",
+        action="store_true",
+        help="Preview voice via Kaggle POST /voice before generating full bundle.",
+    )
     return parser.parse_args()
 
 
@@ -103,19 +130,32 @@ def load_env(env_path: Path) -> dict[str, str]:
     return env_vars
 
 
-def _build_topic_prompt(topic: str, mode: str) -> str:
+def kaggle_lang_code(language: str) -> str:
+    """Map UI/CLI language name to Kaggle TTS language code."""
+    return "en" if language == "english" else "hi"
+
+
+def _build_topic_prompt(topic: str, mode: str, language: str = "hinglish") -> str:
     word_range = "40-60" if mode == "shorts" else "90-120"
     format_label = "YouTube Shorts (vertical)" if mode == "shorts" else "YouTube Documentary (16:9)"
+    lang_instructions = {
+        "hindi": "pure Devanagari Hindi (strictly Hindi in Devanagari script, avoid English words)",
+        "english": "natural, engaging English",
+        "hinglish": "natural Hindi+English mix (Hinglish)",
+    }
+    lang_desc = lang_instructions.get(language, lang_instructions["hinglish"])
     return (
         f"Create content for a {format_label} video about: {topic}\n\n"
-        "Return ONLY a valid JSON object with these exact 7 keys:\n"
-        f'- "script": engaging Hindi/Hinglish narration ({word_range} words).\n'
-        '- "prompts": array of exactly 3 cinematic English visual image prompts matching the script scenes.\n'
+        "Return ONLY a valid JSON object with these exact 9 keys:\n"
+        f'- "script": engaging narration in {lang_desc} ({word_range} words).\n'
+        '- "prompts": array of cinematic English visual image prompts matching the script scenes (3+ prompts).\n'
         '- "youtube_title": catchy SEO-optimized YouTube title.\n'
         '- "youtube_description": concise SEO-optimized YouTube description.\n'
         '- "youtube_tags": array of exactly 10 relevant YouTube tags.\n'
         '- "thumbnail_prompt": dramatic 16:9 English visual background prompt for the YouTube thumbnail.\n'
-        '- "thumbnail_text": 2-4 word short catchy Hinglish hook text for the thumbnail.'
+        '- "thumbnail_text": 2-4 word short catchy hook text for the thumbnail.\n'
+        '- "hook_title": 3-5 word punchy Hinglish/English kinetic hook title (e.g. "TIME RUK JATA HAI?!").\n'
+        '- "callouts": array of 2-3 key stat/fact objects like [{"label": "GRAVITY", "value": "UNLIMITED"}].'
     )
 
 
@@ -149,15 +189,27 @@ def _parse_and_validate_llm_json(raw_text: str) -> dict[str, Any]:
 
     if not isinstance(data["script"], str) or not data["script"].strip():
         raise ValueError("LLM JSON 'script' must be a non-empty string.")
-    if not isinstance(data["prompts"], list) or len(data["prompts"]) < 3:
-        raise ValueError("LLM JSON 'prompts' must be a list of at least 3 strings.")
+    if not isinstance(data["prompts"], list) or len(data["prompts"]) < 1:
+        raise ValueError("LLM JSON 'prompts' must be a non-empty list of strings.")
 
-    data["prompts"] = [str(p).strip() for p in data["prompts"][:3]]
+    data["prompts"] = [str(p).strip() for p in data["prompts"] if str(p).strip()]
     data["youtube_title"] = str(data["youtube_title"]).strip()
     data["youtube_description"] = str(data["youtube_description"]).strip()
     data["youtube_tags"] = [str(t).strip() for t in list(data["youtube_tags"])[:10]]
     data["thumbnail_prompt"] = str(data["thumbnail_prompt"]).strip() or DEFAULT_THUMBNAIL_PROMPT
     data["thumbnail_text"] = str(data["thumbnail_text"]).strip() or DEFAULT_THUMBNAIL_TEXT
+    data["hook_title"] = str(data.get("hook_title") or "").strip()
+
+    raw_callouts = data.get("callouts")
+    clean_callouts: list[dict[str, str]] = []
+    if isinstance(raw_callouts, list):
+        for item in raw_callouts[:3]:
+            if isinstance(item, dict):
+                lbl = str(item.get("label") or "").strip()
+                val = str(item.get("value") or "").strip()
+                if lbl and val:
+                    clean_callouts.append({"label": lbl, "value": val})
+    data["callouts"] = clean_callouts
     return data
 
 
@@ -231,9 +283,10 @@ def generate_topic_content(
     topic: str,
     mode: str,
     env_vars: dict[str, str],
+    language: str = "hinglish",
 ) -> dict[str, Any]:
     """Generate script, prompts, and YouTube SEO via Gemini with Groq fallback."""
-    prompt = _build_topic_prompt(topic, mode)
+    prompt = _build_topic_prompt(topic, mode, language)
     gemini_key = env_vars.get("GEMINI_API_KEY") or os.environ.get("GEMINI_API_KEY")
     groq_key = env_vars.get("GROQ_API_KEY") or os.environ.get("GROQ_API_KEY")
 
@@ -282,11 +335,100 @@ def clear_existing_assets(assets_dir: Path) -> None:
             scene_file.unlink()
 
 
+def list_kaggle_voices(kaggle_url: str) -> None:
+    """Fetch and display available voices from Kaggle GET /voices."""
+    endpoint = f"{kaggle_url.rstrip('/')}/voices"
+    req = urllib.request.Request(
+        endpoint,
+        method="GET",
+        headers={
+            "ngrok-skip-browser-warning": "true",
+            "User-Agent": "ai-video-studio/1.0",
+        },
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        print("Available voices from Kaggle worker:")
+        print(json.dumps(data, ensure_ascii=False, indent=2))
+    except urllib.error.HTTPError as exc:
+        body = exc.read().decode("utf-8", errors="replace")
+        print(f"Error: GET /voices returned HTTP {exc.code}: {body}", file=sys.stderr)
+        sys.exit(1)
+    except urllib.error.URLError as exc:
+        print(f"Error: Failed to reach '{endpoint}': {exc.reason}", file=sys.stderr)
+        sys.exit(1)
+
+
+def preview_voice_gate(
+    kaggle_url: str,
+    script: str,
+    voice_engine: str,
+    voice_name: str,
+    language: str,
+    assets_dir: Path,
+) -> bool:
+    """Request POST /voice preview, play on Windows, and ask user approval."""
+    endpoint = f"{kaggle_url.rstrip('/')}/voice"
+    assets_dir.mkdir(parents=True, exist_ok=True)
+    raw_voice_path = assets_dir / "voiceover_raw.wav"
+
+    while True:
+        payload = json.dumps(
+            {
+                "script": script,
+                "engine": voice_engine,
+                "voice_name": voice_name,
+                "language": kaggle_lang_code(language),
+            }
+        ).encode("utf-8")
+        req = urllib.request.Request(
+            endpoint,
+            data=payload,
+            method="POST",
+            headers={
+                "Content-Type": "application/json",
+                "ngrok-skip-browser-warning": "true",
+                "User-Agent": "ai-video-studio/1.0",
+            },
+        )
+        print(f"Requesting voice preview ({voice_engine}/{voice_name}) from {endpoint}...")
+        try:
+            with urllib.request.urlopen(req, timeout=180) as resp:
+                raw_voice_path.write_bytes(resp.read())
+        except urllib.error.HTTPError as exc:
+            body = exc.read().decode("utf-8", errors="replace")
+            print(f"Error: POST /voice returned HTTP {exc.code}: {body}", file=sys.stderr)
+            sys.exit(1)
+        except urllib.error.URLError as exc:
+            print(f"Error: Failed to reach '{endpoint}': {exc.reason}", file=sys.stderr)
+            sys.exit(1)
+
+        print(f"Saved voice preview -> {raw_voice_path}")
+        if sys.platform.startswith("win"):
+            os.startfile(str(raw_voice_path))
+
+        while True:
+            choice = input("Voice sahi hai? [y=aage badho / r=dubara banao / n=cancel]: ").strip().lower()
+            if choice == "y":
+                return True
+            if choice == "r":
+                break
+            if choice == "n":
+                print("Cancelled by user.")
+                sys.exit(0)
+            print("Please enter 'y', 'r', or 'n'.")
+
+
 def fetch_kaggle_bundle(
     kaggle_url: str,
     script: str,
     prompts: list[str],
     thumbnail_prompt: str,
+    voice_engine: str,
+    voice_name: str,
+    language: str,
+    reuse_last_voice: bool,
     assets_dir: Path,
 ) -> None:
     """Request bundle.zip from Kaggle worker and extract it into assets/."""
@@ -296,6 +438,10 @@ def fetch_kaggle_bundle(
             "script": script,
             "prompts": prompts,
             "thumbnail_prompt": thumbnail_prompt,
+            "engine": voice_engine,
+            "voice_name": voice_name,
+            "language": kaggle_lang_code(language),
+            "reuse_last_voice": reuse_last_voice,
         }
     ).encode("utf-8")
     req = urllib.request.Request(
@@ -350,16 +496,19 @@ def fetch_kaggle_bundle(
 
 
 def collect_assets(assets_dir: Path) -> list[Path]:
-    """Validate required assets exist and return all files to copy."""
+    """Validate required assets exist and return non-audio files to copy."""
     if not assets_dir.is_dir():
         print(f"Error: Assets directory not found: {assets_dir}", file=sys.stderr)
         sys.exit(1)
 
     missing: list[str] = []
-    required_files = [assets_dir / "voiceover.mp3", assets_dir / "subtitles.json"]
-    for file_path in required_files:
-        if not file_path.is_file():
-            missing.append(file_path.name)
+    has_voice = (assets_dir / "voiceover_raw.wav").is_file() or (assets_dir / "voiceover.mp3").is_file()
+    if not has_voice:
+        missing.append("voiceover_raw.wav or voiceover.mp3")
+
+    subtitles_file = assets_dir / "subtitles.json"
+    if not subtitles_file.is_file():
+        missing.append(subtitles_file.name)
 
     scene_files = sorted(p for p in assets_dir.glob("scene_*.png") if p.is_file())
     if not scene_files:
@@ -372,13 +521,153 @@ def collect_assets(assets_dir: Path) -> list[Path]:
         )
         sys.exit(1)
 
-    optional_files: list[Path] = []
-    for opt_name in ("bg_music.mp3", "thumbnail_bg.png"):
-        opt_path = assets_dir / opt_name
-        if opt_path.is_file():
-            optional_files.append(opt_path)
+    files_to_copy: list[Path] = [subtitles_file, *scene_files]
+    thumbnail_bg = assets_dir / "thumbnail_bg.png"
+    if thumbnail_bg.is_file():
+        files_to_copy.append(thumbnail_bg)
 
-    return [*required_files, *scene_files, *optional_files]
+    return files_to_copy
+
+
+def master_audio(assets_dir: Path, public_dir: Path) -> None:
+    """Apply pro YouTuber FFmpeg mastering and optional sidechaincompress bg_music ducking."""
+    ffmpeg_bin = shutil.which("ffmpeg")
+    if not ffmpeg_bin:
+        print("Error: ffmpeg not found on PATH.", file=sys.stderr)
+        sys.exit(1)
+
+    raw_wav = assets_dir / "voiceover_raw.wav"
+    mastered_mp3 = assets_dir / "voiceover.mp3"
+    voice_input = raw_wav if raw_wav.is_file() else mastered_mp3
+
+    temp_mastered = assets_dir / "voiceover_mastered_tmp.mp3"
+    af_chain = (
+        "highpass=f=80,"
+        "equalizer=f=220:t=q:w=1.2:g=2,"
+        "equalizer=f=3500:t=q:w=1.5:g=3,"
+        "acompressor=threshold=-18dB:ratio=3:attack=10:release=120,"
+        "loudnorm=I=-14:TP=-1.5:LRA=11"
+    )
+    print(f"Mastering voiceover ({voice_input.name}) with FFmpeg...")
+    res = subprocess.run(
+        [
+            ffmpeg_bin,
+            "-y",
+            "-i",
+            str(voice_input),
+            "-af",
+            af_chain,
+            "-c:a",
+            "libmp3lame",
+            "-b:a",
+            "192k",
+            str(temp_mastered),
+        ],
+        check=False,
+    )
+    if res.returncode != 0:
+        print("Error: FFmpeg voiceover mastering failed.", file=sys.stderr)
+        sys.exit(res.returncode)
+    temp_mastered.replace(mastered_mp3)
+
+    public_dir.mkdir(parents=True, exist_ok=True)
+    public_voice = public_dir / "voiceover.mp3"
+    public_bg = public_dir / "bg_music.mp3"
+    if public_bg.is_file():
+        public_bg.unlink()
+
+    bg_music = assets_dir / "bg_music.mp3"
+    if bg_music.is_file():
+        print("Mixing bg_music.mp3 with sidechaincompress auto-ducking...")
+        filter_complex = (
+            "[1:a]volume=0.28[bg];"
+            "[0:a]asplit=2[vo][vo_sc];"
+            "[bg][vo_sc]sidechaincompress=threshold=0.03:ratio=6:attack=20:release=250[bg_ducked];"
+            "[vo][bg_ducked]amix=inputs=2:duration=first:dropout_transition=2[out]"
+        )
+        mix_res = subprocess.run(
+            [
+                ffmpeg_bin,
+                "-y",
+                "-i",
+                str(mastered_mp3),
+                "-stream_loop",
+                "-1",
+                "-i",
+                str(bg_music),
+                "-filter_complex",
+                filter_complex,
+                "-map",
+                "[out]",
+                "-c:a",
+                "libmp3lame",
+                "-b:a",
+                "192k",
+                str(public_voice),
+            ],
+            check=False,
+        )
+        if mix_res.returncode != 0:
+            print("Error: FFmpeg sidechaincompress mix failed.", file=sys.stderr)
+            sys.exit(mix_res.returncode)
+        print(f"Saved ducked mix -> {public_voice}")
+    else:
+        shutil.copy2(mastered_mp3, public_voice)
+        print(f"Copied mastered voiceover.mp3 -> {public_voice}")
+
+
+def ensure_sfx(assets_dir: Path, public_dir: Path) -> None:
+    """Generate missing whoosh/pop SFX with FFmpeg and copy to local-studio/public/sfx/."""
+    ffmpeg_bin = shutil.which("ffmpeg")
+    if not ffmpeg_bin:
+        print("Error: ffmpeg not found on PATH.", file=sys.stderr)
+        sys.exit(1)
+
+    sfx_dir = assets_dir / "sfx"
+    sfx_dir.mkdir(parents=True, exist_ok=True)
+    public_sfx_dir = public_dir / "sfx"
+    public_sfx_dir.mkdir(parents=True, exist_ok=True)
+
+    sfx_specs = [
+        (
+            "whoosh.mp3",
+            [
+                "-f",
+                "lavfi",
+                "-i",
+                "anoisesrc=d=0.35:c=pink:r=44100:a=0.4",
+                "-af",
+                "afade=t=in:ss=0:d=0.12,afade=t=out:st=0.15:d=0.2,bandpass=f=900:w=600",
+            ],
+        ),
+        (
+            "pop.mp3",
+            [
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=f=680:d=0.09",
+                "-af",
+                "afade=t=out:st=0.02:d=0.07,asetrate=44100*1.2,aresample=44100",
+            ],
+        ),
+    ]
+
+    for filename, ffmpeg_args in sfx_specs:
+        src_sfx = sfx_dir / filename
+        if not src_sfx.is_file():
+            print(f"Generating SFX {filename} with FFmpeg...")
+            res = subprocess.run(
+                [ffmpeg_bin, "-y", *ffmpeg_args, "-c:a", "libmp3lame", "-b:a", "192k", str(src_sfx)],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            if res.returncode != 0:
+                print(f"Error: FFmpeg SFX generation failed for {filename}: {res.stderr}", file=sys.stderr)
+                sys.exit(res.returncode)
+        shutil.copy2(src_sfx, public_sfx_dir / filename)
+        print(f"Copied {filename} -> {public_sfx_dir / filename}")
 
 
 def copy_assets(files: list[Path], public_dir: Path) -> None:
@@ -431,6 +720,10 @@ def main() -> None:
     public_dir = studio_dir / "public"
     output_dir = root_dir / "output"
 
+    if args.list_voices:
+        list_kaggle_voices(args.kaggle_url)
+        return
+
     if not studio_dir.is_dir():
         print(f"Error: Remotion studio directory not found: {studio_dir}", file=sys.stderr)
         sys.exit(1)
@@ -440,15 +733,19 @@ def main() -> None:
     prompts = args.prompts if args.prompts is not None else DEFAULT_PROMPTS
     thumbnail_prompt = DEFAULT_THUMBNAIL_PROMPT
     thumbnail_text = DEFAULT_THUMBNAIL_TEXT
+    hook_title = ""
+    callouts: list[dict[str, str]] = []
 
     if args.topic and args.script is None:
         env_vars = load_env(root_dir / ".env")
-        generated = generate_topic_content(args.topic, args.mode, env_vars)
+        generated = generate_topic_content(args.topic, args.mode, env_vars, args.language)
         script = generated["script"]
         if args.prompts is None:
             prompts = generated["prompts"]
         thumbnail_prompt = generated["thumbnail_prompt"]
         thumbnail_text = generated["thumbnail_text"]
+        hook_title = generated.get("hook_title", "")
+        callouts = generated.get("callouts", [])
         seo_data = {
             "youtube_title": generated["youtube_title"],
             "youtube_description": generated["youtube_description"],
@@ -457,10 +754,32 @@ def main() -> None:
         }
 
     if not args.local:
-        fetch_kaggle_bundle(args.kaggle_url, script, prompts, thumbnail_prompt, assets_dir)
+        reuse_last_voice = False
+        if args.check_voice:
+            reuse_last_voice = preview_voice_gate(
+                args.kaggle_url,
+                script,
+                args.voice_engine,
+                args.voice_name,
+                args.language,
+                assets_dir,
+            )
+        fetch_kaggle_bundle(
+            args.kaggle_url,
+            script,
+            prompts,
+            thumbnail_prompt,
+            args.voice_engine,
+            args.voice_name,
+            args.language,
+            reuse_last_voice,
+            assets_dir,
+        )
 
     asset_files = collect_assets(assets_dir)
     copy_assets(asset_files, public_dir)
+    master_audio(assets_dir, public_dir)
+    ensure_sfx(assets_dir, public_dir)
 
     thumbnail_json = public_dir / "thumbnail.json"
     thumbnail_json.write_text(
@@ -468,6 +787,13 @@ def main() -> None:
         encoding="utf-8",
     )
     print(f"Wrote thumbnail hook -> {thumbnail_json}")
+
+    story_meta_json = public_dir / "story_meta.json"
+    story_meta_json.write_text(
+        json.dumps({"hookTitle": hook_title, "callouts": callouts}, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+    print(f"Wrote story metadata -> {story_meta_json}")
 
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     output_file = output_dir / f"{args.mode}_{timestamp}.mp4"
